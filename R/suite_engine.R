@@ -78,6 +78,18 @@
 
 .suite_core <- function(z, a, kind, ccc, omit = integer()) {
   active <- setdiff(seq_len(z$G), omit)
+  surviving_times <- colSums(z$n[active,,drop=FALSE])>0
+  if(!all(surviving_times)) {
+    # A state can be the sole owner of a period. Rebuild the period index so
+    # cohort bases follow the surviving sample, as in a physical deletion.
+    observed_time <- z$times[z$tt]
+    z$times <- z$times[surviving_times];z$T <- length(z$times)
+    z$tt <- match(observed_time,z$times);z$cell <- (z$s-1L)*z$T+z$tt
+    z$n <- z$n[,surviving_times,drop=FALSE]
+    z$rows <- split(seq_along(z$cell),factor(z$cell,levels=seq_len(z$G*z$T)))
+    z$compiled <- NULL
+    return(.suite_core(z,a,kind,ccc,omit))
+  }
   controls <- active[a[active] == 0]
   if (!length(controls)) .suite_error("IDENTIFICATION_FAILURE", "no never-treated controls")
   cohorts <- sort(unique(a[active][a[active] > 0]))
@@ -85,23 +97,32 @@
   identified <- function(target, null) max(abs(target %*% null)) <= 1e-9*max(1,abs(target))
   slope_null <- vector("list", z$G*z$T)
   k <- ncol(z$x)
-  means <- matrix(NA_real_, z$G, z$T)
-  xm <- array(0, c(z$G, z$T, k))
-  slopes <- array(0, c(z$G, z$T, k))
-  for (i in active) for (t in seq_len(z$T)) {
-    rows <- cell_rows(i,t)
-    if (!length(rows)) next
-    means[i, t] <- mean(z$y[rows])
-    if (k) xm[i, t, ] <- colMeans(z$x[rows, , drop = FALSE])
+  if(!is.null(z$compiled)) {
+    means <- z$compiled$means;xm <- z$compiled$xm
+  } else {
+    means <- matrix(NA_real_, z$G, z$T)
+    xm <- array(0, c(z$G, z$T, k))
+    slopes <- array(0, c(z$G, z$T, k))
+    for (i in active) for (t in seq_len(z$T)) {
+      rows <- cell_rows(i,t)
+      if (!length(rows)) next
+      means[i, t] <- mean(z$y[rows])
+      if (k) xm[i, t, ] <- colMeans(z$x[rows, , drop = FALSE])
+    }
   }
+  slopes <- array(0,c(z$G,z$T,k))
   intercept <- means
-  if (kind == "didint" && k) {
+  if(kind=="didint" && k && !is.null(z$compiled$slopes)) {
+    slopes <- z$compiled$slopes;slope_null <- z$compiled$slope_null
+    intercept <- z$compiled$intercept
+  } else if (kind == "didint" && k) {
     keep <- z$s %in% active
     blocks <- switch(ccc, int = z$cell, state = z$s, time = z$tt,
                      hom = rep(1L, length(z$y)))
     for (rows in split(which(keep), blocks[keep])) {
-      xx <- z$x[rows, , drop = FALSE]; yy <- z$y[rows]
-      for (cell in unique(z$cell[rows])) {
+      xx <- if(is.null(z$compiled))z$x[rows,,drop=FALSE]else z$compiled$centered_x[rows,,drop=FALSE]
+      yy <- if(is.null(z$compiled))z$y[rows]else z$compiled$centered_y[rows]
+      if(is.null(z$compiled))for (cell in unique(z$cell[rows])) {
         loc <- which(z$cell[rows] == cell)
         xx[loc, ] <- sweep(xx[loc, , drop = FALSE], 2, colMeans(xx[loc, , drop = FALSE]))
         yy[loc] <- yy[loc] - mean(yy[loc])
@@ -122,7 +143,8 @@
     base <- max(which(z$times < g))
     for (t in which(z$times >= g)) {
       delta <- rep(NA_real_, z$G)
-      if (kind == "undid" && k) {
+      cached <- if(is.null(z$compiled))NULL else z$compiled$pairs[[paste(base,t,sep=":")]]
+      if(kind=="undid" && k && !is.null(cached))delta <- cached else if (kind == "undid" && k) {
         for (i in active) {
           if (!all(z$n[i,c(base,t)] > 0)) next
           rows <- c(cell_rows(i,base), cell_rows(i,t))
@@ -274,6 +296,7 @@
     .suite_error("UNSUPPORTED", "randomization currently supports zero sharp null only")
   z <- .suite_prepare(data, outcome, time, cluster, gvar, treatment, covariates, unit, data_mode)
   z$aggregation_weights <- aggregation_weights
+  z <- .suite_compile(z,kind,ccc)
   core <- .suite_core(z, z$a, kind, ccc)
   out <- c(core, list(status = "PASS", estimator = kind,
     estimator_version = if (kind == "undid") "3.0.2.9000" else "0.1.0",

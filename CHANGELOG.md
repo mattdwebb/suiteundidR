@@ -1,4 +1,13 @@
-# Release candidate — 20 November 2026
+# Release candidate â€” 20 November 2026
+
+## Unreleased
+
+- Reuse immutable sample preparation for exact assignment and cluster-deletion
+  evaluations; retain assignment-specific support, weights, and nuisance updates.
+- Add prepared-input regressions against fresh estimation, including every
+  deletion and numerical or sparse-support edge cases. See PERFORMANCE.md.
+- Rebuild base periods if a state deletion removes an entire observed period.
+
 
 - Clarify that missing values in supplied rows are invalid, while absent cells
   can leave identified surviving comparisons; describe target-level estimability
