@@ -11,3 +11,4 @@ meta_test_undidr.r
 *.Rcheck/
 *.tar.gz
 *.log
+Rplots.pdf
